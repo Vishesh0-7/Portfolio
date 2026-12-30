@@ -1,19 +1,26 @@
-import { featuredRepoOverrides, featuredRepos } from "@/data/featuredRepos";
+import { unstable_cache } from "next/cache";
+import { alwaysIncludeRepos, featuredRepoOverrides, hiddenRepos } from "@/data/featuredRepos";
 import { GitHubLanguage, GitHubProject, GitHubProjectsResponse } from "@/types/github";
 
-type GitHubRepoResponse = {
+export type GitHubRepo = {
   name: string;
+  private: boolean;
+  fork: boolean;
+  archived: boolean;
+  size: number;
   description: string | null;
   html_url: string;
   homepage: string | null;
   stargazers_count: number;
-  updated_at: string;
+  created_at: string;
+  pushed_at: string | null;
   language: string | null;
   topics?: string[];
-  pinned?: boolean;
   languages_url: string;
 };
 
+const REVALIDATE_SECONDS = 3600;
+const REPOS_PER_PAGE = 100;
 const REQUEST_TIMEOUT_MS = 8000;
 
 const githubHeaders = (token?: string) => ({
@@ -22,45 +29,83 @@ const githubHeaders = (token?: string) => ({
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 });
 
-async function fetchGitHubJson<T>(url: string, token?: string): Promise<T | null> {
+// Throws on failure so that unstable_cache never stores a failed response.
+// Error messages must not include the original error, which could contain the
+// Authorization header value.
+async function fetchGitHubJson<T>(url: string): Promise<T> {
+  const token = process.env.GITHUB_TOKEN?.trim();
+
   const request = async (authToken?: string) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      return await fetch(url, {
+      const response = await fetch(url, {
         headers: githubHeaders(authToken),
-        next: { revalidate: 3600 },
+        cache: "no-store", // cached by the unstable_cache wrappers below
         signal: controller.signal,
       });
+      return { status: response.status, data: response.ok ? ((await response.json()) as T) : null };
+    } catch (error) {
+      const reason = error instanceof Error ? error.name : "unknown error";
+      throw new Error(`GitHub API request errored for ${url}: ${reason}`);
     } finally {
       clearTimeout(timeout);
     }
   };
 
-  try {
-    const response = await request(token);
-
-    if (!response.ok && token && (response.status === 401 || response.status === 403)) {
-      const fallbackResponse = await request(undefined);
-      if (!fallbackResponse.ok) {
-        console.error(`GitHub API request failed for ${url}: ${fallbackResponse.status}`);
-        return null;
-      }
-
-      return (await fallbackResponse.json()) as T;
-    }
-
-    if (!response.ok) {
-      console.error(`GitHub API request failed for ${url}: ${response.status}`);
-      return null;
-    }
-
-    return (await response.json()) as T;
-  } catch (error) {
-    console.error(`GitHub API request errored for ${url}:`, error);
-    return null;
+  let result = await request(token);
+  if (token && (result.status === 401 || result.status === 403)) {
+    result = await request();
   }
+
+  if (result.data === null) {
+    throw new Error(`GitHub API request failed for ${url}: ${result.status}`);
+  }
+  return result.data;
 }
+
+// Both wrappers serve the last good result while refreshing in the background,
+// and keep it if the refresh throws. The list is cached as a whole so a failure
+// part-way through pagination cannot replace it with a partial list.
+const fetchPublicRepos = unstable_cache(
+  async (owner: string): Promise<GitHubRepo[]> => {
+    const repos: GitHubRepo[] = [];
+    for (let page = 1; ; page++) {
+      const batch = await fetchGitHubJson<GitHubRepo[]>(
+        `https://api.github.com/users/${encodeURIComponent(owner)}/repos?type=owner&per_page=${REPOS_PER_PAGE}&page=${page}`
+      );
+      // Keep only the fields we use, and never let a private repo into the cache.
+      for (const repo of batch) {
+        if (repo.private) continue;
+        repos.push({
+          name: repo.name,
+          private: repo.private,
+          fork: repo.fork,
+          archived: repo.archived,
+          size: repo.size,
+          description: repo.description,
+          html_url: repo.html_url,
+          homepage: repo.homepage,
+          stargazers_count: repo.stargazers_count,
+          created_at: repo.created_at,
+          pushed_at: repo.pushed_at,
+          language: repo.language,
+          topics: repo.topics,
+          languages_url: repo.languages_url,
+        });
+      }
+      if (batch.length < REPOS_PER_PAGE) return repos;
+    }
+  },
+  ["github-public-repos"],
+  { revalidate: REVALIDATE_SECONDS }
+);
+
+const fetchRepoLanguages = unstable_cache(
+  (languagesUrl: string) => fetchGitHubJson<Record<string, number>>(languagesUrl),
+  ["github-repo-languages"],
+  { revalidate: REVALIDATE_SECONDS }
+);
 
 const languageColors: Record<string, string> = {
   TypeScript: "#3178c6",
@@ -92,21 +137,35 @@ export function buildDisplayName(repoName: string): string {
     .join(" ");
 }
 
-async function fetchRepo(owner: string, repoName: string, token?: string): Promise<GitHubRepoResponse | null> {
-  return fetchGitHubJson<GitHubRepoResponse>(`https://api.github.com/repos/${owner}/${repoName}`, token);
+const hiddenNames = new Set(hiddenRepos.map((name) => name.toLowerCase()));
+const alwaysIncludeNames = new Set(alwaysIncludeRepos.map((name) => name.toLowerCase()));
+const overridesByName = new Map(
+  Object.entries(featuredRepoOverrides).map(([name, override]) => [name.toLowerCase(), override])
+);
+
+export function shouldShowRepo(
+  repo: Pick<GitHubRepo, "name" | "private" | "fork" | "archived" | "size">,
+  owner: string,
+  hidden: ReadonlySet<string> = hiddenNames,
+  alwaysInclude: ReadonlySet<string> = alwaysIncludeNames
+): boolean {
+  const name = repo.name.toLowerCase();
+  if (repo.private || hidden.has(name)) return false;
+  if (alwaysInclude.has(name)) return true;
+  return !repo.fork && !repo.archived && repo.size > 0 && name !== owner.toLowerCase();
 }
 
-async function fetchRepoLanguages(
-  languagesUrl: string,
-  token?: string
-): Promise<Record<string, number>> {
-  const result = await fetchGitHubJson<Record<string, number>>(languagesUrl, token);
-  return result ?? {};
+async function getRepoLanguages(repo: GitHubRepo): Promise<GitHubLanguage[]> {
+  try {
+    return normalizeLanguages(await fetchRepoLanguages(repo.languages_url));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Failed to fetch repo languages.");
+    return repo.language ? normalizeLanguages({ [repo.language]: 0 }) : [];
+  }
 }
 
-export async function getFeaturedGitHubProjects(): Promise<GitHubProjectsResponse> {
+export async function getGitHubProjects(): Promise<GitHubProjectsResponse> {
   const owner = process.env.GITHUB_USERNAME?.trim();
-  const token = process.env.GITHUB_TOKEN?.trim();
 
   if (!owner) {
     return {
@@ -115,50 +174,42 @@ export async function getFeaturedGitHubProjects(): Promise<GitHubProjectsRespons
     };
   }
 
-  const results = await Promise.all(
-    featuredRepos.map(async (repoName) => {
-      const repo = await fetchRepo(owner, repoName, token);
-
-      if (!repo) {
-        return null;
-      }
-
-      const override = featuredRepoOverrides[repoName] ?? {};
-      const languageMap = await fetchRepoLanguages(repo.languages_url, token);
-      const languages = normalizeLanguages(languageMap);
-      const topics = repo.topics ?? [];
-      const title = override.displayName ?? buildDisplayName(repo.name);
-      const primaryLanguage = repo.language ?? languages[0]?.name;
-      const demoUrl = override.demoUrl || repo.homepage || undefined;
-
-      const project: GitHubProject = {
-        name: repo.name,
-        displayName: title,
-        description: repo.description?.trim() || "No description provided.",
-        fullDescription:
-          repo.description?.trim() || "This project is synced directly from the selected GitHub repository.",
-        githubUrl: repo.html_url,
-        demoUrl,
-        stars: repo.stargazers_count,
-        updatedAt: repo.updated_at,
-        primaryLanguage,
-        languages,
-        topics,
-        pinned: override.pinned ?? Boolean(repo.pinned),
-        category: override.category ?? "GitHub Repository",
-      };
-
-      return project;
-    })
-  );
-
-  const errors: string[] = [];
-  if (results.some((project) => project === null)) {
-    errors.push("One or more selected repositories could not be fetched. Check the repo names and visibility.");
+  let repos: GitHubRepo[];
+  try {
+    repos = await fetchPublicRepos(owner);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Failed to fetch GitHub repositories.");
+    return {
+      projects: [],
+      errors: ["Unable to load repositories from GitHub right now. Please try again later."],
+    };
   }
 
-  return {
-    projects: results.filter((project): project is GitHubProject => project !== null),
-    errors,
-  };
+  const projects = await Promise.all(
+    repos
+      .filter((repo) => shouldShowRepo(repo, owner))
+      .map(async (repo): Promise<GitHubProject> => {
+        const override = overridesByName.get(repo.name.toLowerCase()) ?? {};
+        const languages = await getRepoLanguages(repo);
+        const description = repo.description?.trim();
+
+        return {
+          name: repo.name,
+          displayName: override.displayName ?? buildDisplayName(repo.name),
+          description: description || "No description provided.",
+          fullDescription: description || "This project is synced directly from its GitHub repository.",
+          githubUrl: repo.html_url,
+          demoUrl: override.demoUrl || repo.homepage || undefined,
+          stars: repo.stargazers_count,
+          updatedAt: repo.pushed_at ?? repo.created_at,
+          primaryLanguage: repo.language ?? languages[0]?.name,
+          languages,
+          topics: repo.topics ?? [],
+          pinned: override.pinned ?? false,
+          category: override.category ?? "GitHub Repository",
+        };
+      })
+  );
+
+  return { projects, errors: [] };
 }

@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { Search, Filter, Loader2 } from "lucide-react";
+import { Search, Filter } from "lucide-react";
 import { SectionWrapper } from "./SectionWrapper";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectModal } from "./ProjectModal";
+import { ProjectsSkeleton } from "./ProjectsSkeleton";
 import { GitHubProject, GitHubProjectsResponse } from "@/types/github";
 
 /**
@@ -123,7 +124,7 @@ export function ProjectsSection() {
             </h2>
 
             <p className="text-center text-gray-600 dark:text-gray-400 max-w-2xl mx-auto">
-              Selected repositories synced directly from GitHub. Only featured repos are shown, and each card stays up to date with stars, languages, and the latest activity.
+              My public repositories, synced directly from GitHub. Each card stays up to date with stars, languages, and the latest activity.
             </p>
           </div>
 
@@ -164,12 +165,7 @@ export function ProjectsSection() {
             )}
           </div>
 
-          {isLoading && (
-            <div className="flex items-center justify-center gap-3 text-gray-500 dark:text-gray-400 py-10">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Loading selected GitHub repositories...
-            </div>
-          )}
+          {isLoading && <ProjectsSkeleton />}
 
           {!isLoading && errors.length > 0 && (
             <div className="mb-6 rounded-2xl border border-amber-300/50 bg-amber-50/80 dark:bg-amber-950/30 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">
@@ -177,9 +173,19 @@ export function ProjectsSection() {
             </div>
           )}
 
-          <div className="mb-6 text-sm text-gray-600 dark:text-gray-400 text-center">
-            Showing {filteredProjects.length} of {projects.length} selected repositories
-          </div>
+          {!isLoading && errors.length === 0 && projects.length === 0 && (
+            <div className="text-center py-16 animate-fade-in">
+              <p className="text-gray-600 dark:text-gray-400 text-lg">
+                No projects to show yet.
+              </p>
+            </div>
+          )}
+
+          {projects.length > 0 && (
+            <div className="mb-6 text-sm text-gray-600 dark:text-gray-400 text-center">
+              Showing {filteredProjects.length} of {projects.length} repositories
+            </div>
+          )}
 
           <AnimatePresence mode="wait">
             {filteredProjects.length > 0 ? (
@@ -190,7 +196,7 @@ export function ProjectsSection() {
                   </div>
                 ))}
               </div>
-            ) : (
+            ) : projects.length > 0 ? (
               <div className="text-center py-16 animate-fade-in">
                 <p className="text-gray-600 dark:text-gray-400 text-lg mb-4">
                   No repositories match your current filters.
@@ -205,7 +211,7 @@ export function ProjectsSection() {
                   Clear filters
                 </button>
               </div>
-            )}
+            ) : null}
           </AnimatePresence>
         </div>
       </SectionWrapper>

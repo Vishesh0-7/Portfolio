@@ -39,7 +39,7 @@ Portfolio/
 │   │   ├── ContactSection.tsx / ContactMethod.tsx
 │   │   └── Footer.tsx            # Footer component
 │   ├── data/
-│   │   ├── featuredRepos.ts     # GitHub allowlist and overrides
+│   │   ├── featuredRepos.ts     # GitHub repo overrides, hidden and always-include lists
 │   │   ├── research.ts          # Research area content
 │   │   └── resume.ts            # Skills and education data
 │   ├── lib/
@@ -85,8 +85,8 @@ Portfolio/
    - Update interests/skills icons and labels
 
 3. **Projects:**
-   - Edit the allowlist in `src/data/featuredRepos.ts`
-   - Add or remove repository names from `featuredRepos`
+   - Public repositories appear automatically; the optional controls live in `src/data/featuredRepos.ts`
+   - Use `hiddenRepos` to hide a repo, or `alwaysIncludeRepos` to show one that is skipped by default
    - Use `featuredRepoOverrides` to set custom titles, categories, pinned state, or demo links
    - Set `GITHUB_USERNAME` and optional `GITHUB_TOKEN` in `.env.local`
 
@@ -105,7 +105,7 @@ Portfolio/
 
 ### GitHub Projects Sync
 
-The Projects section now fetches selected repositories from GitHub.
+The Projects section shows all public repositories owned by `GITHUB_USERNAME`. Forks, archived repos, empty repos, and the profile README repo are skipped. Results are cached for 1 hour, so a new repo appears without a code change or redeploy.
 
 1. Create a `.env.local` file in the project root.
 2. Add the following values:
@@ -115,7 +115,7 @@ GITHUB_USERNAME=your-github-username
 GITHUB_TOKEN=your-github-personal-access-token
 ```
 
-3. Edit `src/data/featuredRepos.ts` and list only the repositories you want to show.
+3. Optionally edit `hiddenRepos` and `alwaysIncludeRepos` in `src/data/featuredRepos.ts`. Private repos are never shown.
 4. Optionally configure `featuredRepoOverrides` in the same file for:
    - `displayName`
    - `demoUrl`
@@ -161,7 +161,7 @@ GITHUB_TOKEN=your-github-personal-access-token
 
 ## Notes
 
-- Project cards are synced live from the GitHub repositories listed in `src/data/featuredRepos.ts`.
+- Project cards are synced from your public GitHub repositories; see `src/data/featuredRepos.ts` for manual controls.
 - The resume download link points to `/Vishesh_Raju_Resume.pdf` in the `public/` folder — replace that file with your own resume, or update the `href` in `DownloadButton.tsx`.
 - GitHub and external links are generated from GitHub data or your manual overrides.
 

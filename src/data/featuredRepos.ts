@@ -1,20 +1,25 @@
 import { FeaturedRepoOverride } from "@/types/github";
 
-export const featuredRepos = [
-  "Aurora-AI-Invoice-Generator",
-  "Autonomous-Fleet-Simulator",
-  "Github-Analyzer",
-  "AuRA-Discovery",
-  "CS698_Project_TrelloPlus",
-  "Portfolio",
-  "SchedLab",
-  "vetgraph",
-  "Microglia-Morphology",
-  "fastapi-sqlalchemy-calculator",
-  "Automated-EDA",
-  "Chicago-Crime-Analysis",
-] as const;
+// All public repos appear automatically. The lists below are optional manual
+// controls; repo names are matched case-insensitively.
 
+/** Repos to keep off the site. Takes precedence over `alwaysIncludeRepos`. */
+export const hiddenRepos: string[] = [
+  "FA25-IS601",
+  "Date",
+  "QR_CodeMaker",
+];
+
+/**
+ * Repos to show even though they are a fork, archived, empty, or the profile
+ * README. Private repos are never shown, even if listed here.
+ */
+export const alwaysIncludeRepos: string[] = [
+  "Aurora-AI-Invoice-Generator", // fork
+  "CS698_Project_TrelloPlus", // fork
+];
+
+/** Optional display settings. Repos without an entry use the defaults. */
 export const featuredRepoOverrides: Record<string, FeaturedRepoOverride> = {
   "Aurora-AI-Invoice-Generator": {
     displayName: "Aurora AI Invoice Generator",
